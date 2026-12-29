@@ -1,0 +1,65 @@
+<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>角色测试台</title>
+<script type="importmap">{"imports":{"three":"/vendor/three.module.js","three/addons/":"/vendor/addons/"}}</script>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#bfe3f5;font:14px "Microsoft YaHei",sans-serif}canvas{display:block}
+#ui{position:fixed;left:10px;top:10px;width:330px;display:flex;flex-wrap:wrap;gap:4px}#ui b{width:100%;color:#123;margin-top:4px}
+button{border:0;border-radius:8px;padding:5px 9px;background:#fff;cursor:pointer;font:inherit}button.on{background:#2f6fed;color:#fff}
+.lb{position:fixed;transform:translate(-50%,0);background:#0009;color:#fff;border-radius:6px;padding:1px 8px;font-size:13px;white-space:nowrap}#info{position:fixed;right:10px;top:10px;color:#123;text-align:right;white-space:pre}</style></head><body>
+<div id="ui"></div><div id="info"></div><script type="module">
+// 参数：?state=run&face=smug&cam=front|q|side|back|tp&flavor=0..3(只看一个)&t=1.2(先模拟这么久再定格)&sheet=1|2|emote|face(总表)&ui=0
+import * as THREE from 'three';
+import { createCharacter } from '/render/character.js';
+import { FLAVORS } from '/shared/constants.js';
+const Q = new URLSearchParams(location.search), get = (k, d) => Q.get(k) ?? d;
+const R = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); R.setPixelRatio(Math.min(2, devicePixelRatio)); R.toneMapping = THREE.ACESFilmicToneMapping; R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFShadowMap; document.body.prepend(R.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color('#bfe3f5');
+scene.add(new THREE.HemisphereLight('#eaf6ff', '#c9b8a8', 1.7)); const sun = new THREE.DirectionalLight('#fff3df', 2.6); sun.position.set(4, 8, 6); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -9, right: 9, top: 9, bottom: -9 }); sun.shadow.normalBias = 0.03; scene.add(sun);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshStandardMaterial({ color: '#dfeaf0', roughness: 0.9 })); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+const grid = new THREE.GridHelper(60, 60, '#7fa3b8', '#b3cbd8'); grid.position.y = 0.004; scene.add(grid);
+const cam = new THREE.PerspectiveCamera(32, 1, 0.1, 100);
+
+/* 用简单脚本假装物理：每个状态给出 p */
+const dir = (x, y, z) => new THREE.Vector3(x, y, z).normalize(), tmpD = new THREE.Vector3();
+const SIM = {
+  idle: () => ({}), bored: () => ({}), run: () => ({ vz: 5.6 }), drag: () => ({ vz: 1.6, tension: 1, chainDir: dir(0, 0, -1) }),
+  jump: (t) => { const T = 9.2 / 24 + Math.sqrt(2 * 1.76 / 28.8), u = t % (T + 0.45); if (u > T) return {}; const a = 9.2 / 24; const y = u < a ? 9.2 * u - 12 * u * u : 1.76 - 14.4 * (u - a) ** 2; return { y: Math.max(0, y), vy: u < a ? 9.2 - 24 * u : -28.8 * (u - a), gr: 0 }; },
+  rise: () => ({ y: 1, vy: 6, gr: 0 }), fall: () => ({ y: 1, vy: -13, gr: 0 }),
+  land: (t) => { const u = t % 1.6; return u < 0.45 ? { y: 6.5 * (1 - (u / 0.45) ** 1.5), vy: -16 * u / 0.45 - 2, gr: 0 } : {}; },
+  sit: () => ({ anc: 1 }), hold: () => ({ anc: 1, tension: 1, chainDir: dir(0.5, -0.5, -1) }),
+  reel: () => ({ reel: 1, tension: 1, chainDir: dir(0.25, -0.25, 1) }), climb: () => ({ y: 1, gr: 0, reel: 1, hanging: 1, tension: 1, chainDir: dir(0.1, 1, 0.25) }),
+  hang: (t) => ({ y: 1, gr: 0, hanging: 1, tension: 1, vx: Math.cos(t * 2.2) * 1.6, chainDir: tmpD.set(-Math.sin(t * 2.2) * 0.42, 1, 0.12).normalize() }),
+  stun: (t) => { const u = t % 2.4; return u < 0.55 ? { y: Math.max(0, 5 * u - 10 * u * u), vy: 5 - 20 * u, vz: -7, gr: 0, stun: u < 0.37 ? 10 : 0 } : {}; },
+  teeter: () => ({ teeter: 1 }), e1: () => ({}), e2: () => ({}), e3: () => ({}), e4: () => ({}), e5: () => ({}),
+};
+const NAME = { idle: '待机', bored: '等烦了', run: '跑', drag: '拖着人跑', jump: '跳', rise: '上升', fall: '下落', land: '落地', sit: '赖着不走', hold: '死死抠地', reel: '收链', climb: '往上爬链', hang: '吊着', stun: '被撞飞', teeter: '边缘踩空', e1: '1 笑到发癫', e2: '2 扭屁股', e3: '3 躺平', e4: '4 嘲讽', e5: '5 撒花' };
+const NICK = ['我真不想爬', '草莓味的室友', 'bug之王', '别拉我我自己来'];
+const items = []; let sheet = get('sheet', ''), state = get('state', 'idle'), camN = get('cam', 'q'), face = get('face', '');
+function add(slot, st, x, z, yaw = 0, t0 = 0, fc = '', nick) { const ch = createCharacter({ slot, name: nick ?? NICK[slot], flavor: FLAVORS[slot] }); scene.add(ch.root); const it = { ch, st, x, z, yaw, t: t0, fc, ext: { d: new THREE.Vector3() } }; if (fc) ch.forceFace(fc); if (st[0] === 'e' && st.length === 2) ch.emote(+st[1]); items.push(it); return it; }
+const base = { x: 0, y: 0, z: 0, yaw: 0, vx: 0, vy: 0, vz: 0, gr: 1, anc: 0, reel: 0, stun: 0, hanging: 0, tension: 0, chainDir: null, teeter: 0 }, DOWN = new THREE.Vector3(0, 0, 1);
+function tick(it, dt) { it.t += dt; const s = SIM[it.st](it.t), p = Object.assign(it.p ||= {}, base, s), c = Math.cos(it.yaw), n = Math.sin(it.yaw), rot = (o, a, b) => { const x = o[a], z = o[b]; o[a] = x * c + z * n; o[b] = -x * n + z * c; };
+  p.x = it.x; p.z = it.z; p.yaw = it.yaw; rot(p, 'vx', 'vz'); p.chainDir = it.ext.d.copy(s.chainDir || DOWN); rot(p.chainDir, 'x', 'z'); if (it.st[0] === 'e' && it.st.length === 2 && !it.ch.emoting) it.ch.emote(+it.st[1]); it.ch.update(dt, p); }
+const labels = []; function label(it, s) { const d = document.createElement('div'); d.className = 'lb'; d.textContent = s; document.body.append(d); labels.push([it, d]); }
+
+let look = new THREE.Vector3(0, 0.75, 0), dist = 9;
+function layout() {
+  for (const i of items) i.ch.dispose(); items.length = 0; for (const l of labels) l[1].remove(); labels.length = 0;
+  if (sheet) {
+    const L = { 1: ['idle', 'run', 'rise', 'fall', 'land', 'sit', 'hold', 'drag'], 2: ['reel', 'climb', 'hang', 'stun', 'teeter', 'e1', 'e2', 'e3'], emote: ['e1', 'e2', 'e3', 'e4', 'e5', 'bored', 'jump', 'hang'], face: ['calm', 'strain', 'panic', 'dead', 'smug', 'cry', 'dizzy', 'laugh', 'howl', 'ko'] }[sheet], n = sheet === 'face' ? 5 : 4;
+    L.forEach((s, i) => { const c = i % n, r = Math.floor(i / n), it = add((i + r) % 4, sheet === 'face' ? 'idle' : s, (c - (n - 1) / 2) * 2.5, 0, +get('yaw', 25) * Math.PI / 180, 0, sheet === 'face' ? s : ''); it.y0 = -r * 3.1; label(it, sheet === 'face' ? s : NAME[s]); it.ch.setNameVisible(false); it.row = r; });
+    floor.visible = grid.visible = false; look.set(0, -0.55, 0); dist = n === 5 ? 15.5 : 13.2;
+  } else {
+    const only = get('flavor', ''), S = only !== '' ? [+only] : [0, 1, 2, 3]; S.forEach((s, i) => add(s, state, (i - (S.length - 1) / 2) * 1.75, 0, 0, 0, face)); look.set(0, state === 'jump' || state === 'hang' || state === 'climb' ? 1.3 : 0.85, 0); dist = S.length > 1 ? 9.4 : +get('dist', 4.2);
+  }
+}
+function view() { const v = { front: [0, 0.6], q: [0.55, 1.6], side: [Math.PI / 2, 0.6], back: [Math.PI, 0.9], tp: [Math.PI + 0.35, 3.2], top: [0.3, 6] }[camN] || [0.5, 1]; const a = sheet ? 0 : v[0]; cam.position.set(look.x + Math.sin(a) * dist, look.y + (sheet ? 1.5 : v[1] * dist / 6), look.z + Math.cos(a) * dist); cam.lookAt(look); }
+function size() { R.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); } addEventListener('resize', size); size(); layout();
+// 总表里每行一个“楼层”：临时小地板
+if (sheet) for (const y of [0, -3.1]) { const f = new THREE.Mesh(new THREE.BoxGeometry(15, 0.12, 2.6), floor.material); f.position.y = y - 0.06; f.receiveShadow = true; scene.add(f); }
+function render() { view(); R.info.autoReset = false; R.info.reset(); R.render(scene, cam); for (const [it, d] of labels) { const v = new THREE.Vector3(it.x, it.y0 - 0.12, 1.2).project(cam); d.style.left = (v.x * 0.5 + 0.5) * innerWidth + 'px'; d.style.top = (0.5 - v.y * 0.5) * innerHeight + 'px'; } }
+function adv(dt) { for (const it of items) { tick(it, dt); if (it.y0) it.ch.root.position.y += it.y0; } if (!sheet && state === 'run') { grid.position.z = (grid.position.z - 5.6 * dt) % 1; } }
+const ui = document.getElementById('ui'), info = document.getElementById('info');
+if (get('ui', sheet ? '0' : '1') !== '0') { const sec = (t, o, cur, fn) => { const b = document.createElement('b'); b.textContent = t; ui.append(b); for (const [k, n] of o) { const q = document.createElement('button'); q.textContent = n; if (k === cur) q.className = 'on'; q.onclick = () => { for (const z of q.parentNode.querySelectorAll('[data-g="' + t + '"]')) z.className = ''; q.className = 'on'; fn(k); }; q.dataset.g = t; ui.append(q); } };
+  sec('状态', Object.entries(NAME), state, k => { state = k; layout(); }); sec('表情', [['', '自动'], ...'calm strain panic dead smug cry dizzy laugh howl ko oh'.split(' ').map(k => [k, k])], face, k => { face = k; for (const i of items) i.ch.forceFace(k); }); sec('镜头', [['front', '正'], ['q', '斜'], ['side', '侧'], ['back', '背'], ['tp', '第三人称'], ['top', '俯']], camN, k => { camN = k; }); }
+const T = Q.get('t'); window.dbg = { items, scene, R, cam, adv, render };
+if (T !== null) { for (let i = 0; i < Math.round(+T * 60); i++) adv(1 / 60); render(); adv(1e-4); render(); info.textContent = get('info', '') ? `draw ${R.info.render.calls}（含阴影） 三角 ${R.info.render.triangles}` : ''; window.__ready = true; }
+else { let last = performance.now(), n = 0; const loop = (now) => { const dt = Math.min(0.05, (now - last) / 1000); last = now; adv(dt); render(); if (++n % 30 === 0) info.textContent = `draw ${R.info.render.calls}（含阴影） 三角 ${R.info.render.triangles}`; if (n === 3) window.__ready = true; requestAnimationFrame(loop); }; requestAnimationFrame(loop); }
+</script></body></html>

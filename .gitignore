@@ -1,0 +1,9 @@
+node_modules/
+runtime/
+dist/
+
+# 存档和日志里有玩家名字和 IP，别提交
+存档.json*
+日志*.txt
+*.log
+*.tmp

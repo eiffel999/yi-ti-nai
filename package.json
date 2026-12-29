@@ -1,0 +1,24 @@
+{
+  "name": "yi-ti-nai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "一提奶：四盒奶被铁链锁成一提的浏览器联机攀爬游戏",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server/server.mjs 7777 --open",
+    "test": "node --test tests/net.test.mjs && node tools/smoke-sim.mjs && node tools/test-net.mjs 35 15 && node tests/reconnect.mjs",
+    "check-level": "node tools/check-level.mjs level1",
+    "watch": "node tools/watch.mjs 7790",
+    "pack": "node tools/pack.mjs"
+  },
+  "dependencies": {
+    "ws": "8.23.4"
+  },
+  "devDependencies": {
+    "puppeteer-core": "26.3.0"
+  }
+}

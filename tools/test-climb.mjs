@@ -1,0 +1,13 @@
+// 带延迟的真实联机爬关：node tools/test-climb.mjs <存档点序号，-1=地面> [单程ms=35] [秒=45]
+// 4 个客户端经延迟代理连主机，由试跑机器人操作；检查能往上爬、同步误差、无 NaN。
+process.env.YTN_CP = process.argv[2] ?? '-1';
+const { default: http } = await import('node:http'); const { WebSocketServer } = await import('ws'); const { Room } = await import('../server/room.mjs'); const { Net } = await import('../client/net.js'); const { compileLevel } = await import('../shared/sim.js'); const { lagProxy } = await import('./lag-proxy.mjs'); const { TeamBot } = await import('./team-bot.mjs'); const { default: level } = await import('../shared/level1.js');
+const cp = +process.env.YTN_CP, lag = +(process.argv[3] ?? 35), secs = +(process.argv[4] ?? 45), base = 21000 + (cp + 1) * 20 + Math.floor(Math.random() * 15), wait = ms => new Promise(r => setTimeout(r, ms));
+const room = new Room(level, { log() {} }), srv = http.createServer().listen(base, '127.0.0.1'), wss = new WebSocketServer({ server: srv, path: '/ws', perMessageDeflate: false }); wss.on('connection', c => room.connect(c)); lagProxy(base + 5000, base, lag, lag / 3);
+const L = compileLevel(level), bot = new TeamBot(compileLevel(level), { seed: 3 + cp }); let ins = [], errs = []; const Z = { mx: 0, mz: 0, b: 0 };
+const cs = [0, 1, 2, 3].map(i => { const n = new Net(L, {}); n.connect(`ws://127.0.0.1:${base + 5000}/ws`, { name: '机' + i, slot: i }); return n; }); await wait(400 + lag * 4); room.start(); await wait(300 + lag * 2);
+const low = () => Math.min(...room.s.players.map(p => p.y)), y0 = low(); let top = y0, seen = -1, last = performance.now(), nan = 0; const own = [], t0 = last;
+await new Promise(done => { const id = setInterval(() => { const now = performance.now(), dt = (now - last) / 1000; last = now; if (room.s.tick !== seen) { seen = room.s.tick; try { ins = bot.act(room.s); } catch (e) { errs.push(e.message); } }
+  for (const c of cs) { c.update(dt, () => ins[c.slot] || Z); if (c.slot >= 0) { const o = c.off[c.slot]; own.push(Math.hypot(o.x, o.y, o.z)); } } for (const p of room.s.players) if (!Number.isFinite(p.x + p.y + p.z)) nan++; top = Math.max(top, low()); if (room.s.fin || now - t0 > secs * 1000) { clearInterval(id); done(); } }, 6); });
+own.sort((a, b) => a - b); const p95 = own[Math.floor(own.length * .95)], hz = room.s.tick / ((performance.now() - t0) / 1000 + 0.3 + lag * .002), ok = !nan && !errs.length && (top > y0 + 1 || room.s.fin) && p95 < 0.5;
+console.log(`${ok ? 'OK  ' : 'FAIL'} 从 ${cp < 0 ? '地面' : cp + '号' + room.L.checkpoints[cp].name} ${y0.toFixed(1)}m → 全队最高 ${top.toFixed(1)}m${room.s.fin ? '（通关）' : ''}  全队重来 ${room.s.falls}  自己误差95% ${p95.toFixed(3)}m  重同步 ${cs.map(c => c.stats.resync)}  ${hz.toFixed(0)}tick/s ${errs[0] || ''}${nan ? ' NaN' : ''}`); process.exit(ok ? 0 : 1);

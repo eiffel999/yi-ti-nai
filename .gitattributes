@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.bat text eol=crlf
+怎么玩.txt text eol=crlf
+*.png binary
+*.gif binary
+*.jpg binary
